@@ -24,7 +24,7 @@ def extract_facts(text):
     """Extract the facts by PATTERNS from customer messages"""
     found = {}
     for key, pattern in PATTERNS:
-        m = re.search(pattern, text, re.I)
+        m = re.search(pattern, text, re.IGNORECASE)
         if m:
             value = m.group(1).strip().rstrip(".,!?")
             if key == "order_id":
