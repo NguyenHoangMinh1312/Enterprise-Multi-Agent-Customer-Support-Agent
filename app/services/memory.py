@@ -72,7 +72,7 @@ def embedding(text: str):
     return vector
 
 
-def seed_policies(docs: dict):
+def seed_policies(docs: list[dict]):
     """Embed data in `knowledge_documents` table, then add to Pinecone (see app/db.py)"""
     idx = get_index()
     for doc in docs:
@@ -90,8 +90,8 @@ def seed_policies(docs: dict):
     return {"indexed": len(docs), "namespace": "company-policy"}
 
 
-def search_policies(question, top_k=4):
-    """Retrive top_k relevant polivy documents"""
+def search_policies(question: str, top_k=4):
+    """Retrive top_k relevant policy documents"""
     result = get_index().query(
         vector=embedding(question),
         top_k=top_k,
@@ -105,7 +105,7 @@ def search_policies(question, top_k=4):
     ]
 
 
-def upsert_fact(thread_id, key, value):
+def upsert_fact(thread_id: str, key, value):
     """Store or update a thread-scoped customer fact in Pinecone."""
     text = f"{key}: {value}"
     vector_id = hashlib.sha256(f"{thread_id}:{key}".encode()).hexdigest()
@@ -121,8 +121,8 @@ def upsert_fact(thread_id, key, value):
     )
 
 
-def search_memories(thread_id, question, top_k=5):
-    """Retrieve the top-k semantic memories for a specific thread."""
+def search_facts(thread_id: str, question: str, top_k=5):
+    """Retrieve the top-k semantic data for a specific thread."""
     result = get_index().query(
         vector=embedding(question),
         top_k=top_k,

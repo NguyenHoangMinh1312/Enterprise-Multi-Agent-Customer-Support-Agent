@@ -18,7 +18,7 @@ def connect():
     return psycopg.connect(settings.database_url, row_factory=dict_row)
 
 
-def init():
+def init_db():
     with connect() as c:
         c.execute(
             "CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,customer TEXT,status TEXT,amount NUMERIC(12,2),delivered BOOLEAN DEFAULT FALSE,refunded BOOLEAN DEFAULT FALSE)"
@@ -57,42 +57,50 @@ def init():
             )
 
 
-def event(thread, kind, detail):
+def save_event(thread_id: str, kind: str, detail: dict):
     with connect() as c:
         c.execute(
             "INSERT INTO events(id,thread_id,kind,detail) VALUES(%s,%s,%s,%s::jsonb)",
-            (uuid.uuid4(), thread, kind, json.dumps(detail, default=str)),
+            (uuid.uuid4(), thread_id, kind, json.dumps(detail, default=str)),
         )
 
 
-def message(thread, role, content):
+def get_events(thread_id: str):
+    with connect() as c:
+        return c.execute(
+            "SELECT kind,detail,created_at FROM events WHERE thread_id=%s ORDER BY created_at",
+            (thread_id,),
+        ).fetchall()
+
+
+def save_message(thread_id: str, role: str, content: str):
     with connect() as c:
         c.execute(
             "INSERT INTO messages(id,thread_id,role,content) VALUES(%s,%s,%s,%s)",
-            (uuid.uuid4(), thread, role, content),
+            (uuid.uuid4(), thread_id, role, content),
         )
 
 
-def history(thread, limit=12):
+def get_histories(thread_id: str, limit=12):
     with connect() as c:
         return list(
             reversed(
                 c.execute(
                     "SELECT role,content FROM messages WHERE thread_id=%s ORDER BY created_at DESC,id DESC LIMIT %s",
-                    (thread, limit),
+                    (thread_id, limit),
                 ).fetchall()
             )
         )
 
 
-def policies():
+def get_policies():
     with connect() as c:
         return c.execute(
             "SELECT id,title,body FROM knowledge_documents ORDER BY id"
         ).fetchall()
 
 
-def get_order(order_id):
+def get_order(order_id: str):
     with connect() as c:
         row = c.execute("SELECT * FROM orders WHERE id=%s", (order_id,)).fetchone()
         if row:
@@ -100,7 +108,14 @@ def get_order(order_id):
         return row
 
 
-def refund(order_id):
+def get_all_orders():
+    with connect() as c:
+        return c.execute(
+            "SELECT id,status,amount,refunded FROM orders ORDER BY id"
+        ).fetchall()
+
+
+def refund_order(order_id: str):
     with connect() as c:
         return bool(
             c.execute(
@@ -110,7 +125,7 @@ def refund(order_id):
         )
 
 
-def save_fact(thread_id, key, value):
+def save_fact(thread_id: str, key: str, value: str):
     with connect() as c:
         c.execute(
             "INSERT INTO memory_facts(thread_id,key,value) VALUES(%s,%s,%s) ON CONFLICT(thread_id,key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()",
@@ -118,7 +133,15 @@ def save_fact(thread_id, key, value):
         )
 
 
-def facts(thread_id):
+def get_refund_requests(thread_id: str):
+    with connect() as c:
+        return c.execute(
+            "SELECT id,order_id,decision,amount,created_at,decided_at FROM refund_requests WHERE thread_id=%s ORDER BY created_at DESC",
+            (thread_id,),
+        ).fetchall()
+
+
+def get_facts(thread_id: str):
     with connect() as c:
         return {
             r["key"]: r["value"]
@@ -128,7 +151,7 @@ def facts(thread_id):
         }
 
 
-def record_refund_request(thread_id, order_id, amount):
+def record_refund_request(thread_id: str, order_id: str, amount: float):
     with connect() as c:
         existing = c.execute(
             "SELECT id FROM refund_requests WHERE thread_id=%s AND order_id=%s AND decision='pending'",
@@ -144,18 +167,21 @@ def record_refund_request(thread_id, order_id, amount):
         return str(rid)
 
 
-def decide_refund_request(request_id, approved):
+def decide_refund_request(request_id: str, approved: bool):
     # Lock the request row and order row in one transaction. No duplicate approval.
     with connect() as c:
-        req = c.execute(
+        # Update the refund_requests table record
+        refund_request = c.execute(
             "SELECT * FROM refund_requests WHERE id=%s FOR UPDATE", (request_id,)
         ).fetchone()
-        if not req:
+        if not refund_request:
             raise ValueError("Unknown refund request")
-        if req["decision"] != "pending":
-            return req["decision"]
+        if refund_request["decision"] != "pending":
+            return refund_request["decision"]
+
+        # update the order service
         order = c.execute(
-            "SELECT * FROM orders WHERE id=%s FOR UPDATE", (req["order_id"],)
+            "SELECT * FROM orders WHERE id=%s FOR UPDATE", (refund_request["order_id"],)
         ).fetchone()
         if not order:
             raise ValueError("Order not found")
@@ -166,7 +192,7 @@ def decide_refund_request(request_id, approved):
         elif approved:
             c.execute(
                 "UPDATE orders SET refunded=TRUE,status='Refund approved' WHERE id=%s",
-                (req["order_id"],),
+                (refund_request["order_id"],),
             )
             outcome = "approved"
         else:

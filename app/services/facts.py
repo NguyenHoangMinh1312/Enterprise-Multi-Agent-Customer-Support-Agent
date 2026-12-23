@@ -20,8 +20,8 @@ PATTERNS = [
 ]
 
 
-def extract_facts(text):
-    """Extract the facts by PATTERNS from customer messages"""
+def extract_facts(text: str):
+    """Extract the facts from customer messages"""
     found = {}
     for key, pattern in PATTERNS:
         m = re.search(pattern, text, re.IGNORECASE)
@@ -33,10 +33,9 @@ def extract_facts(text):
     return found
 
 
-def memory_question(q):
-    """Check if the user's question requires memory check.
-    If yes, we call Pinecone to retrieve the memory"""
-    low = q.lower()
+def is_memory_question(question: str):
+    """Check if the user's question requires memory check."""
+    low = question.lower()
     return any(
         x in low
         for x in (
